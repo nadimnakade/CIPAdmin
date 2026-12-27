@@ -8,7 +8,7 @@ export default defineConfig({
   base: process.env.VITE_BASE || '/',
   plugins: [react()],
   resolve: {
-    alias: { '@pdf-editor': path.resolve(__dirname, '../../../PDF_Editor/src') },
+    alias: { '@pdf-editor': path.resolve(__dirname, 'src/modules/pdf-editor') },
   },
   build: {
     rollupOptions: {
@@ -31,7 +31,6 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    fs: { allow: [path.resolve(__dirname, '../../../PDF_Editor')] },
     proxy: {
       '/api': {
         target: 'http://localhost:5000',

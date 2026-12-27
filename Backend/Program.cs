@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using CIPAdmin.Backend.Services;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
 
 // Pin the content root to the executable's own folder instead of letting it default
 // to the process working directory. The default makes appsettings.json loadable ONLY
@@ -162,6 +164,62 @@ builder.Services.AddAuthorization(options =>
     options.AddPolicy("Admin", p => p.RequireRole("1", "2"));
 });
 
+// Layered API throttling. The global limiter limits sustained traffic for every
+// caller; endpoint policies below add tighter controls for authentication and
+// CPU/IO-heavy document/report work. Authenticated traffic is partitioned by employee,
+// anonymous traffic by source IP, so one user cannot consume everybody's allowance.
+static string RequestPartition(HttpContext context)
+    => context.User.FindFirst("empCode")?.Value
+       ?? context.Connection.RemoteIpAddress?.ToString()
+       ?? "unknown";
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        var retryAfter = context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var delay)
+            ? Math.Max(1, (int)Math.Ceiling(delay.TotalSeconds))
+            : 60;
+        context.HttpContext.Response.Headers.RetryAfter = retryAfter.ToString();
+        context.HttpContext.Response.ContentType = "application/json";
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            error = "Too many requests. Please wait before trying again.",
+            retryAfterSeconds = retryAfter
+        }, cancellationToken);
+    };
+
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+        RateLimitPartition.GetSlidingWindowLimiter(RequestPartition(context), _ => new SlidingWindowRateLimiterOptions
+        {
+            PermitLimit = 300,
+            Window = TimeSpan.FromMinutes(1),
+            SegmentsPerWindow = 6,
+            QueueLimit = 0,
+            AutoReplenishment = true
+        }));
+
+    options.AddPolicy("authentication", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(5),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+
+    options.AddPolicy("expensive", context =>
+        RateLimitPartition.GetConcurrencyLimiter(RequestPartition(context), _ => new ConcurrencyLimiterOptions
+        {
+            PermitLimit = 2,
+            QueueLimit = 1,
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+        }));
+});
+
 // App services
 builder.Services.AddSingleton<IDbContext, DbContext>();
 builder.Services.AddMemoryCache();
@@ -177,8 +235,13 @@ builder.Services.AddSingleton<IOcrService, OcrService>();
 // it holds no per-request state, and a failure must still be logged on a request whose
 // scoped services have already been torn down.
 builder.Services.AddSingleton<IErrorLogService, ErrorLogService>();
+builder.Services.AddSingleton<VpnAccessPolicy>();
 
 var app = builder.Build();
+
+// Resolve at startup so a missing/invalid production VPN allowlist stops deployment
+// immediately instead of surfacing as a 500 on the first request.
+_ = app.Services.GetRequiredService<VpnAccessPolicy>();
 
 // When hosted as an IIS sub-application (e.g. https://1up.co.in/CIPAdmin_API/),
 // strip the path base so controllers keep matching /api/... routes.
@@ -192,6 +255,22 @@ var app = builder.Build();
 // winning over the SPA fallback.
 var pathBase = app.Configuration["PathBase"];
 if (!string.IsNullOrEmpty(pathBase)) app.UsePathBase(pathBase);
+
+// Fail closed before routing or authentication: the application is reachable only
+// from explicitly configured VPN address ranges. Do not trust X-Forwarded-For here;
+// IIS supplies RemoteIpAddress and accepting an untrusted header would bypass the VPN.
+app.Use(async (ctx, next) =>
+{
+    var vpn = ctx.RequestServices.GetRequiredService<VpnAccessPolicy>();
+    if (!vpn.IsAllowed(ctx.Connection.RemoteIpAddress))
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        ctx.Response.ContentType = "application/json";
+        await ctx.Response.WriteAsJsonAsync(new { error = "This application is available only through the corporate VPN." });
+        return;
+    }
+    await next();
+});
 
 // Records EVERY server-side failure in TBL_CIP_API_ERROR_LOG so admins can read them
 // on the Error Log screen instead of hunting through IIS logs.
@@ -340,6 +419,7 @@ app.UseStaticFiles();
 app.MapFallbackToFile("index.html");
 
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
 

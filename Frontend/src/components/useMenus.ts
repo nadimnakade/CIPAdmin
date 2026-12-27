@@ -64,6 +64,8 @@ export const FALLBACK_NAV: NavGroup[] = [
  *  the rule true even before Backend/sql/PDF-EDITOR-MENU.sql has been run (and
  *  strips the entry again if a grant was ever added for a non-admin role). */
 const PDF_EDITOR_LEAF: NavGroup = { label: 'PDF Editor', to: '/pdf-editor' };
+const CALL_RECORDINGS_LEAF: NavGroup = { label: 'Call Recordings', to: '/call-recordings' };
+const OFFERS_LEAF: NavGroup = { label: 'Offers', to: '/offers' };
 
 function applyPdfEditorRule(nav: NavGroup[], isAdmin: boolean): NavGroup[] {
   const hasLeaf = (g: NavGroup) => g.children?.some((c) => c.to === '/pdf-editor') || g.to === '/pdf-editor';
@@ -80,6 +82,27 @@ function applyPdfEditorRule(nav: NavGroup[], isAdmin: boolean): NavGroup[] {
   );
 }
 
+function applyRecordingRule(nav: NavGroup[], isAdmin: boolean): NavGroup[] {
+  if (!isAdmin) {
+    return nav
+      .filter(g => g.to !== CALL_RECORDINGS_LEAF.to)
+      .map(g => g.children ? { ...g, children: g.children.filter(c => c.to !== CALL_RECORDINGS_LEAF.to) } : g);
+  }
+  if (nav.some(g => g.to === CALL_RECORDINGS_LEAF.to || g.children?.some(c => c.to === CALL_RECORDINGS_LEAF.to))) return nav;
+  const reports = nav.find(g => !g.to && g.label.toLowerCase() === 'reports');
+  if (!reports) return [...nav, CALL_RECORDINGS_LEAF];
+  return nav.map(g => g === reports ? { ...g, children: [...(g.children ?? []), CALL_RECORDINGS_LEAF] } : g);
+}
+
+function applyOffersRule(nav: NavGroup[], isAdmin: boolean): NavGroup[] {
+  if (!isAdmin) return nav.filter(g => g.to !== OFFERS_LEAF.to)
+    .map(g => g.children ? { ...g, children: g.children.filter(c => c.to !== OFFERS_LEAF.to) } : g);
+  if (nav.some(g => g.to === OFFERS_LEAF.to || g.children?.some(c => c.to === OFFERS_LEAF.to))) return nav;
+  const admin = nav.find(g => !g.to && g.label.toLowerCase() === 'administration');
+  if (!admin) return [...nav, { label: 'Administration', icon: 'shield', children: [OFFERS_LEAF] }];
+  return nav.map(g => g === admin ? { ...g, children: [...(g.children ?? []), OFFERS_LEAF] } : g);
+}
+
 interface ApiMenuNode {
   menuId: number;
   label: string;
@@ -93,7 +116,7 @@ interface ApiMenuNode {
 export function useMenus(isAdmin: boolean, reloadKey = 0): NavGroup[] {
   const [nav, setNav] = useState<NavGroup[]>(() => {
     if (isAdmin) {
-      return applyPdfEditorRule([
+      return applyOffersRule(applyRecordingRule(applyPdfEditorRule([
         ...FALLBACK_NAV.slice(0, 4),
         {
           label: 'Administration',
@@ -107,9 +130,9 @@ export function useMenus(isAdmin: boolean, reloadKey = 0): NavGroup[] {
           ],
         },
         FALLBACK_NAV[4],
-      ], isAdmin);
+      ], isAdmin), isAdmin), isAdmin);
     }
-    return applyPdfEditorRule(FALLBACK_NAV, isAdmin);
+    return applyOffersRule(applyRecordingRule(applyPdfEditorRule(FALLBACK_NAV, isAdmin), isAdmin), isAdmin);
   });
 
   useEffect(() => {
@@ -126,7 +149,7 @@ export function useMenus(isAdmin: boolean, reloadKey = 0): NavGroup[] {
             external: isExternalUrl(n.path),
             children: n.children?.length ? map(n.children) : undefined,
           }));
-        const translated = applyPdfEditorRule(map(nodes), isAdmin);
+        const translated = applyRecordingRule(applyPdfEditorRule(map(nodes), isAdmin), isAdmin);
         // Administration group is authoritative from the DB when present;
         // otherwise admins still get it so they can reach Menu Master.
         const hasAdmin = translated.some((g) => g.label === 'Administration');
@@ -146,7 +169,7 @@ export function useMenus(isAdmin: boolean, reloadKey = 0): NavGroup[] {
               },
             ]
           : translated;
-        setNav(finalNav);
+        setNav(applyOffersRule(finalNav, isAdmin));
       })
       .catch(() => {
         /* keep fallback */

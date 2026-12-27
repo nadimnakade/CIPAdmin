@@ -22,6 +22,8 @@ public class RoleMenuSave
     public List<int> MenuIds { get; set; } = new();
 }
 
+public record MenuLayoutItem(int MenuId, int? ParentId, int SortOrder);
+
 /// <summary>
 /// Menu Master — drives which sidebar menus each role sees
 /// (TBL_CIP_MENU_MASTER + TBL_CIP_ROLE_MENU, roles from TBL_CIP_ROLE_MASTER).
@@ -46,6 +48,41 @@ public class MenuController : ControllerBase
     private const string BaseSelect = @"
         SELECT MENU_ID, MENU_LABEL, MENU_PATH, PARENT_ID, ICON, SORT_ORDER, IS_ACTIVE
         FROM dbo.TBL_CIP_MENU_MASTER";
+
+    [HttpPut("layout")]
+    [Authorize(Policy = "Admin")]
+    public async Task<IActionResult> SaveLayout([FromBody] List<MenuLayoutItem> items)
+    {
+        if (items.Count == 0 || items.Count > 2000 || items.Select(x => x.MenuId).Distinct().Count() != items.Count)
+            return BadRequest(new { error = "Provide every menu exactly once." });
+        var byId = items.ToDictionary(x => x.MenuId);
+        if (items.Any(x => x.SortOrder < 0 || x.ParentId == x.MenuId ||
+            (x.ParentId.HasValue && (!byId.ContainsKey(x.ParentId.Value) || byId[x.ParentId.Value].ParentId.HasValue))))
+            return BadRequest(new { error = "Submenus must belong to a top-level group; circular nesting is not allowed." });
+        await using var conn = new Microsoft.Data.SqlClient.SqlConnection(_db.ConnectionString);
+        await conn.OpenAsync();
+        await using var tx = (Microsoft.Data.SqlClient.SqlTransaction)await conn.BeginTransactionAsync();
+        var paths = new Dictionary<int, string?>();
+        await using (var read = new Microsoft.Data.SqlClient.SqlCommand(
+            "SELECT MENU_ID, MENU_PATH FROM dbo.TBL_CIP_MENU_MASTER WITH (UPDLOCK, HOLDLOCK)", conn, tx))
+        await using (var reader = await read.ExecuteReaderAsync())
+            while (await reader.ReadAsync()) paths.Add(reader.GetInt32(0), reader.IsDBNull(1) ? null : reader.GetString(1));
+        if (!paths.Keys.ToHashSet().SetEquals(byId.Keys))
+            return Conflict(new { error = "Menu inventory changed. Reload Menu Master before saving." });
+        if (items.Any(x => x.ParentId.HasValue && !string.IsNullOrWhiteSpace(paths[x.ParentId.Value])))
+            return BadRequest(new { error = "Choose a menu group as the parent, not a page link." });
+        foreach (var item in items)
+        {
+            await using var update = new Microsoft.Data.SqlClient.SqlCommand(
+                "UPDATE dbo.TBL_CIP_MENU_MASTER SET PARENT_ID=@parent, SORT_ORDER=@sort WHERE MENU_ID=@id", conn, tx);
+            update.Parameters.Add("@parent", SqlDbType.Int).Value = (object?)item.ParentId ?? DBNull.Value;
+            update.Parameters.Add("@sort", SqlDbType.Int).Value = item.SortOrder;
+            update.Parameters.Add("@id", SqlDbType.Int).Value = item.MenuId;
+            await update.ExecuteNonQueryAsync();
+        }
+        await tx.CommitAsync();
+        return Ok(new { saved = items.Count });
+    }
 
     /// <summary>Sidebar menus allowed for the signed-in user: their role's grants
     /// adjusted by any per-employee overrides (TBL_CIP_EMPLOYEE_MENU), as a tree.</summary>

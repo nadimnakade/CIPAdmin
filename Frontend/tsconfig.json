@@ -17,9 +17,10 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@pdf-editor/*": ["../../../PDF_Editor/src/*"],
-      "@pdf-editor": ["../../../PDF_Editor/src/index.ts"]
+      "@pdf-editor/*": ["./src/modules/pdf-editor/*"],
+      "@pdf-editor": ["./src/modules/pdf-editor/index.ts"]
     }
   },
-  "include": ["src", "../../../PDF_Editor/src"]
+  "include": ["src"],
+  "exclude": ["src/modules/pdf-editor/project"]
 }

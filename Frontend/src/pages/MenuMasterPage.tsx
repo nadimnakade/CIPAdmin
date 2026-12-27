@@ -29,6 +29,47 @@ export default function MenuMasterPage() {
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [layoutDirty, setLayoutDirty] = useState(false);
+  const [moving, setMoving] = useState<number | null>(null);
+  const [placement, setPlacement] = useState<'before' | 'inside' | 'after'>('before');
+  const [layoutSaving, setLayoutSaving] = useState(false);
+
+  const moveMenu = (sourceId: number, targetId: number | null, position = placement) => {
+    if (layoutSaving || sourceId === targetId) return;
+    const tree: MenuNode[] = structuredClone(menus);
+    const source = flatten(tree).find(x => x.node.menuId === sourceId)?.node;
+    const target = flatten(tree).find(x => x.node.menuId === targetId);
+    if (!source) return;
+    if (target && flatten([source]).some(x => x.node.menuId === targetId)) {
+      setError('A menu cannot be moved into its own submenu.'); return;
+    }
+    const parent = targetId === null ? null : position === 'inside' ? target?.node
+      : tree.find(n => n.children.some(c => c.menuId === targetId));
+    if (parent && (parent.path || !tree.includes(parent) || source.children.length > 0)) {
+      setError('Choose a top-level group for submenus. Groups with children must stay at the top level.'); return;
+    }
+    const remove = (nodes: MenuNode[]): MenuNode[] => nodes.filter(n => n.menuId !== sourceId)
+      .map(n => ({ ...n, children: remove(n.children) }));
+    const next = remove(tree);
+    const destination = parent ? next.find(n => n.menuId === parent.menuId)!.children : next;
+    const index = destination.findIndex(n => n.menuId === targetId);
+    destination.splice(position === 'inside' || index < 0 ? destination.length : index + (position === 'after' ? 1 : 0), 0, source);
+    setMenus(next); setLayoutDirty(true); setError(''); setNotice('');
+  };
+
+  const saveLayout = async () => {
+    setLayoutSaving(true); setError('');
+    const items = menus.flatMap((n, i) => [
+      { menuId: n.menuId, parentId: null as number | null, sortOrder: i },
+      ...n.children.map((c, j) => ({ menuId: c.menuId, parentId: n.menuId, sortOrder: j }))
+    ]);
+    try {
+      await api.put('/api/menus/layout', items);
+      setLayoutDirty(false); setNotice('Menu layout saved for all users. Existing role permissions are unchanged.');
+      window.dispatchEvent(new CustomEvent('menus-updated'));
+    } catch (e) { setError(e instanceof Error ? e.message : 'Layout save failed'); }
+    finally { setLayoutSaving(false); }
+  };
 
   useEffect(() => {
     Promise.all([api.get<MenuNode[]>('/api/menus/all'), api.get<Role[]>('/api/menus/roles')])
@@ -103,18 +144,30 @@ export default function MenuMasterPage() {
       <div className="page-head">
         <div>
           <h1>Menu Master</h1>
-          <p className="page-sub">Choose which sidebar menus each role can see</p>
+          <p className="page-sub">Arrange menus and submenus, and choose which menus each role can see.</p>
         </div>
       </div>
 
       {error && <div className="alert error">{error}</div>}
       {notice && <div className="alert success">{notice}</div>}
 
+      <div className="card" style={{ padding: 16, marginBottom: 16 }}>
+        <h2>Menu layout</h2>
+        <p>Drag a menu handle onto another row. Choose whether to place it before, after, or inside that group. Layout changes apply to all users.</p>
+        <label>Drop position <select className="filter-select" value={placement} onChange={e => setPlacement(e.target.value as typeof placement)}>
+          <option value="before">Before target</option><option value="inside">Inside group</option><option value="after">After target</option>
+        </select></label>{' '}
+        <button className="btn primary" disabled={!layoutDirty || layoutSaving} onClick={saveLayout}>{layoutSaving ? 'Saving layout…' : 'Save layout'}</button>
+        <div onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (moving !== null) moveMenu(moving, null); setMoving(null); }}
+          style={{ padding: 12, marginTop: 12, border: '1px dashed #667085' }}>Drop here to move to the top level</div>
+      </div>
+
       <div className="card menu-matrix-card">
         <div className="menu-matrix-toolbar">
           <label>
             Role
             <select
+              className="filter-select"
               value={selectedRole ?? ''}
               onChange={(e) => setSelectedRole(Number(e.target.value))}
             >
@@ -134,19 +187,29 @@ export default function MenuMasterPage() {
           <thead>
             <tr>
               <th>Menu</th>
+              <th>Move to group</th>
               <th style={{ width: 110 }}>Visible</th>
             </tr>
           </thead>
           <tbody>
             {rows.map(({ node, depth }) => (
-              <tr key={node.menuId} className={depth > 0 ? 'child-row' : 'group-row'}>
+              <tr key={node.menuId} className={depth > 0 ? 'child-row' : 'group-row'}
+                onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (moving !== null) moveMenu(moving, node.menuId); setMoving(null); }}>
                 <td>
                   <span style={{ paddingLeft: depth * 22, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <span draggable={!layoutSaving} onDragStart={e => { setMoving(node.menuId); e.dataTransfer.setData('text/plain', String(node.menuId)); e.dataTransfer.effectAllowed = 'move'; }}
+                      onDragEnd={() => setMoving(null)} title={`Drag ${node.label}`} style={{ cursor: 'grab', padding: 8 }}>⠿</span>
                     {node.icon && <Icon name={node.icon} size={15} />}
                     <span className={depth === 0 && node.children?.length ? 'menu-group-label' : ''}>{node.label}</span>
                     {node.path && <code className="menu-path">{node.path}</code>}
                   </span>
                 </td>
+                <td><select className="filter-select" aria-label={`Parent group for ${node.label}`} disabled={layoutSaving || node.children.length > 0}
+                  value={menus.find(n => n.children.some(c => c.menuId === node.menuId))?.menuId ?? ''}
+                  onChange={e => moveMenu(node.menuId, e.target.value ? Number(e.target.value) : null, 'inside')}>
+                  <option value="">Top level</option>
+                  {menus.filter(n => !n.path && n.menuId !== node.menuId).map(n => <option key={n.menuId} value={n.menuId}>{n.label}</option>)}
+                </select></td>
                 <td>
                   <input
                     type="checkbox"

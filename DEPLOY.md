@@ -109,7 +109,8 @@ lets the API live under `/CIPAdmin_API/` while its routes stay `/api/...`.
 
 ## 1. Prepare the production config (before copying)
 
-Edit `backend/appsettings.json` in the package. Three values MUST change:
+Edit `backend/appsettings.json` in the package for secrets/database settings, and
+`backend/appsettings.Production.json` for the VPN allowlist. Four values MUST change:
 
 ```jsonc
 {
@@ -129,6 +130,13 @@ Edit `backend/appsettings.json` in the package. Three values MUST change:
     "Secret": "a-different-long-random-production-secret"
   },
 
+  "NetworkAccess": {
+    // REQUIRED and fail-closed: use the real address range assigned to VPN clients.
+    // Multiple IPv4/IPv6 CIDRs are supported. Do not use 0.0.0.0/0.
+    "EnforceVpnOnly": true,
+    "AllowedCidrs": [ "10.40.0.0/16" ]
+  },
+
   // Leave these as shipped - the frontend is baked to these exact paths.
   "PathBase": "/CIPAdmin_API",
   "Swagger": { "Enabled": false }
@@ -139,6 +147,54 @@ Edit `backend/appsettings.json` in the package. Three values MUST change:
 what lets the API strip that prefix and still match its own `/api/...` routes. If you
 host the API somewhere else, change it **and** rebuild the frontend with a matching
 `VITE_API_BASE`, otherwise the two disagree and every call 404s.
+
+### Admin call-recording access code
+
+The Call Recordings page is restricted to admin roles 1 and 2 and then requires a
+second access code. Set `Recordings__AccessCode` as a server-side environment
+variable for the API application (or `Recordings:AccessCode` in the server's
+private `appsettings.Production.json`). Use a unique random code of at least 12
+characters. Do not put the code in the frontend build, source control, or the
+deployment ZIP. If it is missing, the endpoint fails closed with HTTP 503.
+
+The code is submitted in a POST body, checked on every page request, and never
+persisted in browser storage. Invalid attempts are limited to five per admin in
+15 minutes. The page lists only metadata from the rolling last 24 hours; it does
+not expose recording audio files.
+
+Run `Backend/sql/CALL-RECORDINGS-MENU.sql` to register the admin-only entry in
+Menu Master. `Backend/sql/CALL-RECORDINGS-INDEX.sql` is an optional performance
+index for large recording tables; schedule it for a maintenance window.
+
+### Admin offers
+
+Before opening `/CIPadmin/offers`, run `Backend/sql/OFFERS.sql` against the CIP
+database. It creates the offer table and grants the menu entry to roles 1 and 2.
+The API also enforces the Admin policy on every list, create, edit, download,
+and delete request.
+
+The default document store is `<API content root>/App_Data/offers`, outside
+`wwwroot`. Grant the IIS application-pool identity read/write permission there,
+or configure `Offers__StoragePath` to an absolute, private writable directory.
+Do not expose that directory as an IIS static-file site. Existing uploaded files
+must be retained during future deployments. Each offer accepts up to 10 PDF,
+common raster image, Word, Excel, CSV or UTF-8 TXT attachments, up to 20 MB per
+file and 25 MB total. SVG is intentionally excluded because it can contain
+active content. Downloads require an authenticated admin request. Re-run
+`Backend/sql/OFFERS.sql` when upgrading an existing installation; it adds the
+`FILES_JSON` column without removing existing single-file offers.
+
+The 25 MB aggregate limit stays below IIS's default request limit; no
+`web.config` change is required for these uploads.
+
+`AllowedCidrs` must contain the client address range visible to IIS, not the SQL
+server range and not the public IP of the IIS server. With VPN enforcement enabled,
+the API refuses to start when this list is empty or invalid. Disabling VPN access
+requires an explicit `NetworkAccess:EnforceVpnOnly=false` setting; restore it after
+testing. The API ignores `X-Forwarded-For` so an
+internet client cannot spoof a VPN address. If a trusted reverse proxy sits in front of
+IIS, restrict access at that proxy and preserve the real client address using a trusted
+proxy configuration rather than enabling arbitrary forwarded headers.
 
 ## 2. Create the sites in IIS
 
@@ -169,6 +225,21 @@ host the API somewhere else, change it **and** rebuild the frontend with a match
 
 Both apps sit under the same host so requests are same-origin — no CORS rules and
 no reverse proxy needed.
+
+### 2c. Restrict both IIS applications to the VPN
+
+The backend independently enforces `NetworkAccess:AllowedCidrs`, but IIS must also
+protect the static React files. Install **IP and Domain Restrictions** in IIS, then on
+both the `CIPadmin` and `CIPAdmin_API` applications:
+
+1. Open **IP Address and Domain Restrictions**.
+2. Add an Allow entry for every corporate VPN subnet.
+3. Edit Feature Settings and set **Access for unspecified clients: Deny**.
+4. Do not add the public internet range or `0.0.0.0/0`.
+
+Test once from a VPN workstation (application loads) and once from a non-VPN network
+(IIS returns 403). Restricting only the API is insufficient because the frontend assets
+would remain publicly downloadable.
 
 ## 3. First-run checks
 

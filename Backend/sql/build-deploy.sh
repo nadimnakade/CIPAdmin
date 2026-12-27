@@ -33,6 +33,7 @@ node tools/check-bsa-upload.mjs
 # The limit-request double submit is invisible to a typecheck: a ref guard and a
 # disabled button both compile. Firing two POSTs is the only way to see it.
 node tools/check-request-dedupe.mjs
+python "$ROOT/Backend/sql/check-security-hardening.py"
 rm -rf dist
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' VITE_BASE=/CIPadmin/ VITE_API_BASE=/CIPAdmin_API \
   ./node_modules/.bin/vite build

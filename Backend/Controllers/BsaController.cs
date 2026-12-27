@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using CIPAdmin.Backend.Bsa;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace CIPAdmin.Backend.Controllers;
 
@@ -31,6 +32,7 @@ public class BsaController : ControllerBase
     /// the CIBIL, eligibility and underwriting tabs still populate.
     /// </summary>
     [HttpPost("analyze-flex")]
+    [EnableRateLimiting("expensive")]
     [RequestSizeLimit(MaxBytes)]
     // NOTE: on an [ApiController] a plain `string?` parameter binds from the QUERY
     // string, not from the multipart form. These must therefore be marked
@@ -121,6 +123,7 @@ public class BsaController : ControllerBase
     }
 
     [HttpPost("analyze")]
+    [EnableRateLimiting("expensive")]
     [RequestSizeLimit(MaxBytes)]public IActionResult Analyze(
         [FromForm(Name = "statement")] IFormFile statement,
         [FromForm(Name = "cibil")] IFormFile? cibil = null,
@@ -213,6 +216,7 @@ public class BsaController : ControllerBase
 
     /// <summary>Export a flat grid (already assembled by the frontend) to .xlsx.</summary>
     [HttpPost("export")]
+    [EnableRateLimiting("expensive")]
     public IActionResult Export([FromBody] BsaExportRequest request)
     {
         var rows = request.Rows ?? new List<string[]>();

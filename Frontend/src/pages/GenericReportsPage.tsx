@@ -6,7 +6,18 @@ import { trackedFetch } from '../lib/loading';
 
 interface ReportTypeDef {
   value: number;
+  key: string;
   text: string;
+  parameters?: ReportParameterDef[];
+}
+
+interface ReportParameterDef {
+  name: string;
+  label: string;
+  type: 'text' | 'select';
+  required: boolean;
+  defaultValue?: string | null;
+  options?: { value: string; text: string }[];
 }
 
 interface RunResult {
@@ -41,6 +52,12 @@ export default function GenericReportsPage() {
   const [rowFilter, setRowFilter] = useState('');
   const [sortCol, setSortCol] = useState<number | null>(null);
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [parameterValues, setParameterValues] = useState<Record<string, string>>({});
+
+  const selectedDefinition = useMemo(
+    () => types.find((type) => type.key === reportType),
+    [reportType, types]
+  );
 
   useEffect(() => {
     api
@@ -59,12 +76,13 @@ export default function GenericReportsPage() {
     setResult(null);
     try {
       const res = await api.post<RunResult>('/api/generic-reports/run', {
-        reportType: Number(reportType),
+        reportKey: selectedDefinition?.key,
+        reportType: selectedDefinition?.value ?? 0,
         month: Number(month),
         year: Number(year) || 0,
+        parameters: parameterValues,
       });
-      const def = types.find((t) => t.value === Number(reportType));
-      setResult({ ...res, reportName: def?.text || `Report ${reportType}` });
+      setResult({ ...res, reportName: res.reportName || selectedDefinition?.text || 'Report' });
       setPage(0);
       setRowFilter('');
       setSortCol(null);
@@ -74,7 +92,7 @@ export default function GenericReportsPage() {
     } finally {
       setRunning(false);
     }
-  }, [reportType, month, year, types]);
+  }, [reportType, month, year, selectedDefinition, parameterValues]);
 
   const exportXlsx = async () => {
     if (!reportType) return;
@@ -88,9 +106,11 @@ export default function GenericReportsPage() {
           Authorization: 'Bearer ' + (localStorage.getItem('cip_token') || ''),
         },
         body: JSON.stringify({
-          reportType: Number(reportType),
+          reportKey: selectedDefinition?.key,
+          reportType: selectedDefinition?.value ?? 0,
           month: Number(month),
           year: Number(year) || 0,
+          parameters: parameterValues,
         }),
       });
       if (!res.ok) {
@@ -172,15 +192,24 @@ export default function GenericReportsPage() {
         <div className="field-row filters-row">
           <label className="field">
             <span className="field-label">REPORT TYPE</span>
-            <select value={reportType} onChange={(e) => { setReportType(e.target.value); setResult(null); setError(''); }}>
+            <select value={reportType} onChange={(e) => {
+              const key = e.target.value;
+              const definition = types.find((type) => type.key === key);
+              setReportType(key);
+              setParameterValues(Object.fromEntries(
+                (definition?.parameters ?? []).map((parameter) => [parameter.name, parameter.defaultValue ?? ''])
+              ));
+              setResult(null);
+              setError('');
+            }}>
               <option value="">---Select---</option>
               {types.map((t) => (
-                <option key={t.value} value={t.value}>{t.text}</option>
+                <option key={t.key} value={t.key}>{t.text}</option>
               ))}
             </select>
           </label>
 
-          {USES_MONTH_YEAR.has(Number(reportType)) && (
+          {selectedDefinition?.key.startsWith('generic:') && USES_MONTH_YEAR.has(selectedDefinition.value) && (
             <>
               <label className="field">
                 <span className="field-label">MONTH</span>
@@ -201,6 +230,33 @@ export default function GenericReportsPage() {
               </label>
             </>
           )}
+
+          {(selectedDefinition?.parameters ?? []).map((parameter) => (
+            <label className="field" key={parameter.name}>
+              <span className="field-label">{parameter.label.toUpperCase()}</span>
+              {parameter.type === 'select' ? (
+                <select
+                  required={parameter.required}
+                  value={parameterValues[parameter.name] ?? parameter.defaultValue ?? ''}
+                  onChange={(event) => setParameterValues((values) => ({ ...values, [parameter.name]: event.target.value }))}
+                >
+                  {!parameter.required && <option value="">--All--</option>}
+                  {(parameter.options ?? []).map((option) => (
+                    <option key={option.value} value={option.value}>{option.text}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  required={parameter.required}
+                  maxLength={50}
+                  placeholder={parameter.required ? '' : 'All locations'}
+                  value={parameterValues[parameter.name] ?? parameter.defaultValue ?? ''}
+                  onChange={(event) => setParameterValues((values) => ({ ...values, [parameter.name]: event.target.value }))}
+                />
+              )}
+            </label>
+          ))}
 
           <div className="run-actions">
             <button className="btn primary" disabled={running || !reportType}>

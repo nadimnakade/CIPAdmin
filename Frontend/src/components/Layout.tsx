@@ -19,16 +19,28 @@ const BREADCRUMBS: Record<string, string[]> = {
   '/financial-analysis': ['CIBIL', 'Financial Analysis'],
   '/pdf-editor': ['CIBIL', 'PDF Editor'],
   '/employees': ['Employees', 'DID Management'],
+  '/punch-in': ['Employees', 'Punch In'],
+  '/loan-eligibility': ['CIBIL', 'Loan Eligibility'],
+  '/emi-calculator': ['CIBIL', 'EMI Calculator'],
+  '/applications': ['Applications', 'Search Application'],
+  '/applications/new': ['Applications', 'New Application'],
+  '/applications/existing-loans': ['Applications', 'Existing Loans'],
+  '/applications/scans': ['Applications', 'Scan File Upload'],
+  '/applications/bulk': ['Applications', 'Bulk Insert'],
   '/employee-master': ['Masters', 'Employee Master'],
   '/company-categories': ['Masters', 'Company Category'],
   '/ocr': ['Masters', 'OCR to Excel'],
   '/lead-master': ['Masters', 'Lead Master'],
   '/dialer': ['Reports', 'Dialer Live'],
+  '/call-recordings': ['Reports', 'Call Recordings'],
+  '/offers': ['Administration', 'Offers'],
   '/reports': ['Reports', 'CIBIL Reports'],
   '/generic-reports': ['Reports', 'Generic Reports'],
   '/limit-requests': ['Administration', 'CIBIL Limit Requests'],
   '/menu-master': ['Administration', 'Menu Master'],
   '/role-master': ['Administration', 'Role & Privilege Master'],
+  '/access-control': ['Administration', 'Access Control'],
+  '/error-logs': ['Administration', 'Error Log'],
   '/authenticator-setup': ['Administration', 'Authenticator Setup'],
   '/settings': ['Settings'],
 };
@@ -160,7 +172,10 @@ export default function Layout() {
     }
   };
 
-  const crumbs = BREADCRUMBS[location.pathname] || ['Dashboard'];
+  const pathname = location.pathname.replace(/\/+$/, '') || '/';
+  const pageCrumbs = BREADCRUMBS[pathname]
+    ?? (pathname.startsWith('/applications/') ? ['Applications', 'Edit Application'] : [pathname.slice(1).replace(/-/g, ' ')]);
+  const crumbs = pathname === '/' ? pageCrumbs : ['Dashboard', ...pageCrumbs];
 
   // Every routable path the sidebar knows about, used to decide which single item is
   // highlighted. react-router's NavLink.isActive is PREFIX based, so with
@@ -410,14 +425,16 @@ export default function Layout() {
             </div>
           </div>
         </header>
-        <div className="breadcrumb-bar">
+        <nav className="breadcrumb-bar" aria-label="Breadcrumb">
           {crumbs.map((c, i) => (
             <span key={i} className={'crumb' + (i === crumbs.length - 1 ? ' current' : '')}>
-              {c}
+              {i === 0 && pathname !== '/' ? <Link to="/">{c}</Link>
+                : c === 'Applications' && i < crumbs.length - 1 ? <Link to="/applications">{c}</Link>
+                : <span aria-current={i === crumbs.length - 1 ? 'page' : undefined}>{c}</span>}
               {i < crumbs.length - 1 && <span className="crumb-sep"><Icon name="chevronRight" size={11} /></span>}
             </span>
           ))}
-        </div>
+        </nav>
         <div className="page-content">
           <Outlet />
         </div>

@@ -1,6 +1,7 @@
 using System.Data;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using CIPAdmin.Backend.Services;
 
 namespace CIPAdmin.Backend.Controllers;
@@ -59,6 +60,7 @@ public class OcrController : ControllerBase
 
     /// <summary>Extract the spreadsheet grid from an image, store it and return it for preview.</summary>
     [HttpPost("extract")]
+    [EnableRateLimiting("expensive")]
     [RequestSizeLimit(MaxBytes)]
     public async Task<IActionResult> Extract(IFormFile file)
     {
@@ -198,6 +200,7 @@ public class OcrController : ControllerBase
 
     /// <summary>Export a grid (live edits included) to .xlsx — POST so big grids survive the request limit.</summary>
     [HttpPost("export")]
+    [EnableRateLimiting("expensive")]
     public IActionResult Export([FromBody] SaveOcrGridRequest request)
     {
         var grid = request.Grid ?? Array.Empty<string[]>();

@@ -132,5 +132,24 @@ check(
 );
 missing.forEach((r) => console.log(`         missing: ${r}`));
 
+// A production SPA under /CIPadmin/ must never silently call /api on the
+// parent site. That path can be handled by the legacy ASP.NET application and
+// returns an HTML Runtime Error instead of the CIPAdmin API's JSON response.
+if (base?.toLowerCase() === '/cipadmin/') {
+  const expectedApiBase = '/CIPAdmin_API';
+  const entryScripts = locals
+    .filter((r) => /\.js(?:\?.*)?$/.test(r))
+    .map((r) => path.join(dist, r.slice(base.length)))
+    .filter((r) => fs.existsSync(r));
+  const hasApiBase = entryScripts.some((file) =>
+    fs.readFileSync(file, 'utf8').includes(`"${expectedApiBase}"`)
+  );
+  check(
+    `production JavaScript targets ${expectedApiBase}`,
+    hasApiBase,
+    `Set VITE_API_BASE=${expectedApiBase} when building for ${base}; otherwise login posts to the wrong site.`
+  );
+}
+
 console.log(`\n  ${passed}/${passed + failed} passed`);
 process.exit(failed === 0 ? 0 : 1);

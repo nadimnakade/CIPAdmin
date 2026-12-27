@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using CIPAdmin.Backend.Models;
 using CIPAdmin.Backend.Services;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace CIPAdmin.Backend.Controllers;
 
@@ -22,6 +23,7 @@ public class AuthController : ControllerBase
     /// <summary>Step 1: validate username/password (improved port of Chk_Credential).</summary>
     [HttpPost("login")]
     [AllowAnonymous]
+    [EnableRateLimiting("authentication")]
     public async Task<ActionResult<LoginResponse>> Login([FromBody] LoginRequest request)
     {
         try
@@ -34,13 +36,14 @@ public class AuthController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Login failed for {User}", request.Username);
-            return StatusCode(500, new LoginResponse { Valid = false, Message = "Login error: " + ex.Message });
+            return StatusCode(500, new LoginResponse { Valid = false, Message = "Sign-in is temporarily unavailable. Please try again or contact support." });
         }
     }
 
     /// <summary>Step 2a: verify a Google Authenticator code for an enrolled user.</summary>
     [HttpPost("verify-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("authentication")]
     public async Task<ActionResult<LoginResponse>> VerifyOtp([FromBody] OtpRequest request, [FromQuery] bool rememberMe = false)
     {        var res = await _auth.VerifyOtpAsync(request.Username, request.Code, rememberMe, HttpContext.Connection.RemoteIpAddress?.ToString() ?? "", Request.Headers["User-Agent"].ToString());
         if (!res.Valid) return Unauthorized(res);
@@ -50,6 +53,7 @@ public class AuthController : ControllerBase
     /// <summary>Step 2b: enroll a new authenticator secret; the URI encodes into a QR code on the client.</summary>
     [HttpPost("enroll-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("authentication")]
     public async Task<ActionResult<LoginResponse>> EnrollOtp([FromBody] OtpRequest request)
     {
         // EnrollOtp returns the provisioning URI; VerifyOtp confirms the first code and marks enrollment.
@@ -63,6 +67,7 @@ public class AuthController : ControllerBase
     /// login + Google Authenticator step and redirects to  /?sso={ticket} .</summary>
     [HttpGet("sso")]
     [AllowAnonymous]
+    [EnableRateLimiting("authentication")]
     public async Task<ActionResult<LoginResponse>> Sso([FromQuery] string ticket)
     {
         var res = await _auth.ExchangeSsoTicketAsync(ticket, HttpContext.Connection.RemoteIpAddress?.ToString() ?? "", Request.Headers["User-Agent"].ToString());

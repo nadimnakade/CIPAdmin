@@ -25,6 +25,8 @@ import RoleMasterPage from './pages/RoleMasterPage';
 import ReportsPage from './pages/ReportsPage';
 import GenericReportsPage from './pages/GenericReportsPage';
 import DialerLivePage from './pages/DialerLivePage';
+import CallRecordingsPage from './pages/CallRecordingsPage';
+import OffersPage from './pages/OffersPage';
 import LimitRequestsPage from './pages/LimitRequestsPage';
 import MenuMasterPage from './pages/MenuMasterPage';
 import AccessControlPage from './pages/AccessControlPage';
@@ -97,6 +99,12 @@ export default function App() {
           <Route path="reports" element={<ReportsPage />} />
           <Route path="generic-reports" element={<GenericReportsPage />} />
           <Route path="dialer" element={<DialerLivePage />} />
+          <Route path="call-recordings" element={
+            user && (user.roleId === 1 || user.roleId === 2) ? <CallRecordingsPage /> : <Navigate to="/" replace />
+          } />
+          <Route path="offers" element={
+            user && (user.roleId === 1 || user.roleId === 2) ? <OffersPage /> : <Navigate to="/" replace />
+          } />
           <Route path="limit-requests" element={<LimitRequestsPage />} />
           <Route path="menu-master" element={<MenuMasterPage />} />
           <Route path="access-control" element={<AccessControlPage />} />

@@ -2,6 +2,7 @@ using System.Data;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using CIPAdmin.Backend.Models;
 using CIPAdmin.Backend.Services;
 
@@ -70,6 +71,7 @@ public class CibilController : ControllerBase
     /// re-pulls (regenerate=true) are admin-only — non-admins get 403 RE-PULL_ADMIN_ONLY.
     /// </summary>
     [HttpPost("generate")]
+    [EnableRateLimiting("expensive")]
     public async Task<ActionResult<CibilGenerateResponse>> Generate([FromBody] CibilRequest request, [FromQuery] bool regenerate = false, CancellationToken ct = default)
     {
         try

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { api, setAuth, clearAuth, takeSignOutReason, AuthUser, ApiError } from '../api';
 import Icon from '../components/Icon';
+import { toast } from '../lib/toast';
 import './LoginPage.css';
 
 interface UserSessionDto {
@@ -125,6 +126,7 @@ export default function LoginPage() {
       }
     } catch (err) {
       if (err instanceof ApiError && err.message === NO_ACCESS_MSG) setNoAccess(true);
+      else if (err instanceof ApiError && (err.status === 429 || err.status >= 500)) toast.error(err.message);
       else setError(err instanceof ApiError ? err.message : 'Login failed');
     } finally {
       setLoading(false);
@@ -149,6 +151,7 @@ export default function LoginPage() {
       }
     } catch (err) {
       if (err instanceof ApiError && err.message === NO_ACCESS_MSG) setNoAccess(true);
+      else if (err instanceof ApiError && (err.status === 429 || err.status >= 500)) toast.error(err.message);
       else setError(err instanceof ApiError ? err.message : 'OTP verification failed');
       setOtp('');
     } finally {

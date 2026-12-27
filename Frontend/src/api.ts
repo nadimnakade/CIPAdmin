@@ -186,12 +186,23 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     try {
       data = JSON.parse(text);
     } catch {
-      data = { message: text };
+      // IIS and upstream proxies can return a full HTML error page. Never place
+      // that response in a toast or alert: it is neither useful nor safe to show.
+      data = null;
     }
   }
 
   if (!res.ok) {
-    throw new ApiError(data?.message || data?.error || `Request failed (${res.status})`, res.status, false, data);
+    const retryAfter = Number(res.headers.get('Retry-After'));
+    const fallback = res.status === 429
+      ? `Too many requests. Please try again${Number.isFinite(retryAfter) && retryAfter > 0 ? ` in ${Math.ceil(retryAfter)} seconds` : ' shortly'}.`
+      : res.status >= 500
+        ? 'The server could not complete this request. Please try again or contact support.'
+        : `Request failed (${res.status}).`;
+    throw new ApiError(data?.message || data?.error || fallback, res.status, false, data);
+  }
+  if (text && data === null) {
+    throw new ApiError('The server returned an unexpected response. Please try again or contact support.', res.status);
   }
   return data as T;
 }
@@ -219,8 +230,8 @@ export const api = {
       }
       return res.blob();
     }),
-  upload: <T = { ok: boolean; docType: string; fileName: string }>(path: string, form: FormData) =>
-    trackedFetch(apiUrl(path), { method: 'POST', headers: { Authorization: `Bearer ${getToken()}` }, body: form }).then(
+  upload: <T = { ok: boolean; docType: string; fileName: string }>(path: string, form: FormData, method: 'POST' | 'PUT' = 'POST') =>
+    trackedFetch(apiUrl(path), { method, headers: { Authorization: `Bearer ${getToken()}` }, body: form }).then(
       async (res) => {
         if (!res.ok) {
           let msg = `Upload failed (${res.status})`;
@@ -230,7 +241,7 @@ export const api = {
           } catch { /* not json */ }
           throw new ApiError(msg, res.status, false);
         }
-        return res.json() as Promise<T>;
+        return res.status === 204 ? undefined as T : res.json() as Promise<T>;
       },
     ),
 };

@@ -39,6 +39,9 @@ sleep 1
 ASPNETCORE_ENVIRONMENT=Production \
 ASPNETCORE_URLS="http://localhost:$PORT" \
 ConnectionStrings__Default="$CONN" \
+NetworkAccess__EnforceVpnOnly=true \
+NetworkAccess__AllowedCidrs__0=127.0.0.1/32 \
+NetworkAccess__AllowedCidrs__1=::1/128 \
   "$PKG/CIPAdmin.Backend.exe" > "$LOG" 2>&1 &
 SRV=$!
 trap 'kill $SRV >/dev/null 2>&1; taskkill //F //IM CIPAdmin.Backend.exe >/dev/null 2>&1' EXIT
@@ -79,7 +82,10 @@ for needle in "Welcome Back" "Manage Smarter" "Business Management System"; do
   printf '  new login design %-26s : %s\n' "\"$needle\"" "$N"
   [ "$N" -ge 1 ] || fail "bundle is missing the new login string \"$needle\""
 done
-for needle in "Microsoft" "Continue with" "Sign in with" "DlW04V5Y"; do
+# Do not reject the generic word "Microsoft": the Word-export dependency carries
+# Microsoft copyright and system-font metadata in the production bundle. The
+# login-specific phrases below still catch the stale SSO UI without false positives.
+for needle in "Continue with Microsoft" "Sign in with Microsoft" "DlW04V5Y"; do
   N=$(grep -c "$needle" "$BUNDLE")
   printf '  must be absent   %-26s : %s\n' "\"$needle\"" "$N"
   [ "$N" -eq 0 ] || fail "bundle still contains stale string \"$needle\""
@@ -139,7 +145,20 @@ for ep in "api/applications?page=1&pageSize=25" "api/applications/existing-loans
   fi
 done
 
-echo "=== [7] cleanup ==="
+echo "=== [7] authentication throttling ==="
+RATE_CODES=""
+RATE_HEADERS="$ROOT/publish/_rate_headers.txt"
+for i in $(seq 1 12); do
+  CODE=$(curl -s -D "$RATE_HEADERS" -o /dev/null -w '%{http_code}' \
+    -X POST "$BASE/CIPAdmin_API/api/auth/login" \
+    -H 'Content-Type: application/json' -d '{}')
+  RATE_CODES="$RATE_CODES $CODE"
+done
+echo "  login burst codes:$RATE_CODES"
+echo "$RATE_CODES" | grep -q '429' || fail "login burst never returned 429"
+grep -qi '^Retry-After:' "$RATE_HEADERS" || fail "429 response did not include Retry-After"
+
+echo "=== [8] cleanup ==="
 taskkill //F //IM CIPAdmin.Backend.exe >/dev/null 2>&1 || true
 echo "  stopped"
 
